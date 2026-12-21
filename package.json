@@ -1,0 +1,44 @@
+{
+  "name": "myscore",
+  "private": true,
+  "version": "0.1.0",
+  "description": "MyScore web app: read, review, play, annotate, and export sheet music from PDF and images.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/amb1io/myscore.git"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "deploy": "pnpm build && wrangler deploy",
+    "db:migrate": "wrangler d1 migrations apply myscore --remote",
+    "models:fetch": "bash scripts/fetch-models.sh",
+    "models:upload": "bash scripts/upload-models.sh"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "better-auth": "^1.7.31",
+    "homr-web": "^0.6.3",
+    "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
+    "pdfjs-dist": "^6.5.438",
+    "pinia": "^4.1.1",
+    "verovio": "^6.5.0",
+    "vue": "^3.5.48",
+    "vue-router": "^5.7.6"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/dom-mediacapture-record": "^1.0.22",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.4.4",
+    "wrangler": "^4.176.0"
+  }
+}

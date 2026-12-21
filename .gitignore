@@ -1,0 +1,12 @@
+node_modules
+dist
+.wrangler
+.dev.vars
+.dev.vars.*
+*.local
+.DS_Store
+target
+crates/myscore-omr/target
+models
+*.onnx
+.vite

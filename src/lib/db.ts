@@ -63,7 +63,7 @@ export async function putLocalScore(score: LocalScore): Promise<void> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).put(score);
+    tx.objectStore(STORE).put(JSON.parse(JSON.stringify(score)) as LocalScore);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

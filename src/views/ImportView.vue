@@ -18,8 +18,7 @@ import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { inspectImportFile } from "../lib/files";
 import { blobToDataUrl, imageFileToPng, rasterizePdf } from "../lib/pdf";
-import { recognizePage } from "../lib/omr";
-import { emptyMusicXml, titleFromXml } from "../lib/musicxml";
+import { emptyMusicXml } from "../lib/musicxml";
 import { putLocalScore } from "../lib/db";
 import { pushScore } from "../lib/sync";
 import { useSession } from "../stores/session";
@@ -45,50 +44,28 @@ async function onFile(event: Event) {
   progress.value = session.t("recognizing");
   try {
     const pages = check.kind === "pdf" ? await rasterizePdf(file) : [await imageFileToPng(file).catch(() => file)];
-    const pageUrls: string[] = [];
-    const xmlParts: string[] = [];
-    let engine: string | null = null;
-    let report = "";
-    let usedCloud = false;
-    for (const [index, page] of pages.entries()) {
-      progress.value = `${session.t("recognizing")} ${index + 1}/${pages.length}`;
-      pageUrls.push(await blobToDataUrl(page));
-      const result = await recognizePage(page, (item) => {
-        if (item.stage === "fallback-web") progress.value = session.t("fallbackLocal");
-        if (item.stage === "fallback-cloud" || item.stage === "cloud") progress.value = session.t("fallbackCloud");
-      });
-      engine = result.engine;
-      usedCloud = usedCloud || result.usedCloud;
-      report = result.report || result.reason || "";
-      if (result.musicXml) xmlParts.push(result.musicXml);
-    }
-    if (usedCloud) message.value = session.t("cloudNotice");
-    const musicXml = xmlParts[0] || emptyMusicXml(file.name);
-    if (!xmlParts.length) message.value = session.t("notMusic");
+    const pageUrls = await Promise.all(pages.map((page) => blobToDataUrl(page)));
     const id = crypto.randomUUID();
     const score = {
       id,
-      title: titleFromXml(musicXml, file.name),
+      title: file.name,
       status: "draft" as const,
       sourceKind: check.kind,
       sourceName: file.name,
-      recognitionEngine: engine,
+      recognitionEngine: null,
       version: 1,
-      musicXml,
+      musicXml: emptyMusicXml(file.name),
       pages: pageUrls,
       annotations: [],
-      report,
+      report: "pending",
       updatedAt: new Date().toISOString(),
       dirty: true,
     };
     await putLocalScore(score);
-    try {
-      await pushScore(score);
-      await fetch(`/api/scores/${id}/source`, { method: "PUT", credentials: "include", body: file });
-    } catch {
-      /* local copy remains */
-    }
-    await router.push(`/scores/${id}`);
+    void pushScore(score)
+      .then(() => fetch(`/api/scores/${id}/source`, { method: "PUT", credentials: "include", body: file }))
+      .catch(() => undefined);
+    await router.replace(`/scores/${id}`);
   } catch (error) {
     rejected.value = true;
     message.value = error instanceof Error ? error.message : session.t("error");

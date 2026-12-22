@@ -24,6 +24,7 @@
       <button class="ghost" @click="doExport('xml')">{{ session.t("exportXml") }}</button>
       <button class="ghost" @click="doExport('midi')">{{ session.t("exportMidi") }}</button>
     </header>
+    <p v-if="progress" class="muted reader-banner">{{ progress }}</p>
     <p v-if="score.status !== 'reviewed'" class="warn reader-banner">{{ session.t("importWarn") }}</p>
     <p v-if="conflict" class="warn reader-banner">{{ session.t("conflict") }}</p>
     <div class="reader-stage" :style="{ '--reader-zoom': String(zoom) }">
@@ -80,11 +81,12 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { getLocalScore, putLocalScore, type AnnotationStroke, type LocalScore } from "../lib/db";
-import { applyNoteCorrection, parseNotes } from "../lib/musicxml";
+import { applyNoteCorrection, emptyMusicXml, parseNotes, titleFromXml } from "../lib/musicxml";
 import { renderMidi, renderPages, timemap } from "../lib/verovio";
 import { playMidi, type PlaybackHandle } from "../lib/playback";
 import { downloadBlob, exportMxl, exportPdf } from "../lib/export";
 import { blobToDataUrl, rasterizePdf } from "../lib/pdf";
+import { recognizePage } from "../lib/omr";
 import { pushScore } from "../lib/sync";
 import { useSession } from "../stores/session";
 
@@ -104,6 +106,7 @@ const tool = ref<AnnotationStroke["tool"]>("pen");
 const conflict = ref(false);
 const reviewOpen = ref(false);
 const indicatorProgress = ref(0.12);
+const progress = ref("");
 let handle: PlaybackHandle | null = null;
 let current: AnnotationStroke | null = null;
 const canvases: HTMLCanvasElement[] = [];
@@ -121,8 +124,57 @@ const visiblePages = computed(() => {
 onMounted(async () => {
   const id = String(route.params.id);
   score.value = (await getLocalScore(id)) || null;
-  if (score.value) await refresh();
+  if (!score.value) return;
+  await refresh();
+  if (!score.value.recognitionEngine) await recognizeImported();
 });
+
+async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
+  const response = await fetch(dataUrl);
+  return response.blob();
+}
+
+async function recognizeImported() {
+  if (!score.value) return;
+  const xmlParts: string[] = [];
+  let engine: string | null = null;
+  let report = "";
+  let usedCloud = false;
+  progress.value = session.t("recognizing");
+  try {
+    for (const [index, pageUrl] of score.value.pages.entries()) {
+      progress.value = `${session.t("recognizing")} ${index + 1}/${score.value.pages.length}`;
+      const page = await dataUrlToBlob(pageUrl);
+      const result = await recognizePage(page, (item) => {
+        if (item.stage === "fallback-web") progress.value = session.t("fallbackLocal");
+        if (item.stage === "fallback-cloud" || item.stage === "cloud") progress.value = session.t("fallbackCloud");
+      });
+      engine = result.engine;
+      usedCloud = usedCloud || result.usedCloud;
+      report = result.report || result.reason || "";
+      if (result.musicXml) xmlParts.push(result.musicXml);
+    }
+    const musicXml = xmlParts[0] || emptyMusicXml(score.value.sourceName);
+    score.value = {
+      ...score.value,
+      title: titleFromXml(musicXml, score.value.sourceName),
+      musicXml,
+      recognitionEngine: engine || "none",
+      report: usedCloud ? session.t("cloudNotice") : report || (xmlParts.length ? "" : session.t("notMusic")),
+      updatedAt: new Date().toISOString(),
+      dirty: true,
+    };
+    await putLocalScore(score.value);
+    try {
+      score.value = await pushScore(score.value);
+    } catch {
+      conflict.value = true;
+    }
+    await refresh();
+  } finally {
+    progress.value = "";
+  }
+}
 
 async function refresh() {
   if (!score.value) return;

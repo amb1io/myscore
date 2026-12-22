@@ -32,7 +32,7 @@
         :key="item.index"
         class="reader-page"
       >
-        <img :src="item.src" alt="" @load="onPageLoad(item.index)" />
+        <img :src="item.src" alt="" data-rendered-score="true" @load="onPageLoad(item.index)" />
         <div
           class="reading-indicator"
           role="meter"
@@ -49,6 +49,10 @@
         ></canvas>
       </div>
       <aside v-if="reviewOpen" class="review-drawer stack">
+        <h2>{{ session.t("original") }}</h2>
+        <div v-for="(page, index) in score.pages" :key="index" class="page-wrap">
+          <img :src="page" alt="" style="width: 100%;" />
+        </div>
         <h2>{{ session.t("recognized") }}</h2>
         <div
           v-for="(svg, index) in svgs"
@@ -80,6 +84,7 @@ import { applyNoteCorrection, parseNotes } from "../lib/musicxml";
 import { renderMidi, renderPages, timemap } from "../lib/verovio";
 import { playMidi, type PlaybackHandle } from "../lib/playback";
 import { downloadBlob, exportMxl, exportPdf } from "../lib/export";
+import { blobToDataUrl, rasterizePdf } from "../lib/pdf";
 import { pushScore } from "../lib/sync";
 import { useSession } from "../stores/session";
 
@@ -87,6 +92,7 @@ const session = useSession();
 const route = useRoute();
 const score = ref<LocalScore | null>(null);
 const svgs = ref<string[]>([]);
+const renderedPages = ref<string[]>([]);
 const notes = ref<ReturnType<typeof parseNotes>>([]);
 const playing = ref(false);
 const tempo = ref(1);
@@ -102,9 +108,9 @@ let handle: PlaybackHandle | null = null;
 let current: AnnotationStroke | null = null;
 const canvases: HTMLCanvasElement[] = [];
 
-const pageCount = computed(() => score.value?.pages.length || 0);
+const pageCount = computed(() => renderedPages.value.length);
 const visiblePages = computed(() => {
-  const pages = score.value?.pages || [];
+  const pages = renderedPages.value;
   if (paged.value) {
     const src = pages[pageIndex.value];
     return src ? [{ index: pageIndex.value, src }] : [];
@@ -122,6 +128,10 @@ async function refresh() {
   if (!score.value) return;
   svgs.value = await renderPages(score.value.musicXml);
   notes.value = parseNotes(score.value.musicXml);
+  const pdf = await exportPdf(svgs.value, score.value.title, score.value.status !== "reviewed");
+  const pages = await rasterizePdf(pdf);
+  renderedPages.value = await Promise.all(pages.map((page) => blobToDataUrl(page)));
+  if (pageIndex.value >= renderedPages.value.length) pageIndex.value = 0;
 }
 
 function togglePaged() {

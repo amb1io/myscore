@@ -92,6 +92,7 @@ input, select, textarea {
   background: #fff;
 }
 .reader-page img { display: block; width: 100%; height: auto; }
+.page-wrap { margin-bottom: 0.8rem; }
 .reading-indicator {
   position: absolute;
   left: 0;

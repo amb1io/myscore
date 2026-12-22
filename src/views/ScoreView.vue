@@ -1,69 +1,74 @@
 <template>
-  <section v-if="score" class="stack">
-    <div class="row">
+  <section v-if="score" class="reader-view">
+    <header class="reader-toolbar">
       <router-link to="/library">{{ session.t("back") }}</router-link>
+      <router-link to="/import">{{ session.t("import") }}</router-link>
       <h1>{{ score.title }}</h1>
       <span class="muted">{{ score.status === "reviewed" ? session.t("reviewed") : session.t("draft") }}</span>
-    </div>
-    <p v-if="score.status !== 'reviewed'" class="warn">{{ session.t("importWarn") }}</p>
-    <div class="row">
       <button @click="togglePlay">{{ playing ? session.t("pause") : session.t("play") }}</button>
       <button class="ghost" @click="stopPlay">{{ session.t("stop") }}</button>
       <label>{{ session.t("tempo") }} <input v-model.number="tempo" type="range" min="0.5" max="1.5" step="0.05" /></label>
       <label><input v-model="metronome" type="checkbox" /> {{ session.t("metronome") }}</label>
       <label>{{ session.t("zoom") }} <input v-model.number="zoom" type="range" min="0.6" max="1.8" step="0.1" /></label>
-      <button class="ghost" @click="paged = !paged">{{ paged ? session.t("continuous") : session.t("paged") }}</button>
-    </div>
-    <div class="row">
+      <button class="ghost" @click="togglePaged">{{ paged ? session.t("continuous") : session.t("paged") }}</button>
+      <button v-if="paged" class="ghost" :disabled="pageIndex <= 0" @click="pageIndex -= 1">{{ session.t("prevPage") }}</button>
+      <button v-if="paged" class="ghost" :disabled="pageIndex >= pageCount - 1" @click="pageIndex += 1">{{ session.t("nextPage") }}</button>
       <button class="ghost" @click="tool = 'pen'">{{ session.t("pen") }}</button>
       <button class="ghost" @click="tool = 'highlighter'">{{ session.t("highlighter") }}</button>
       <button class="ghost" @click="tool = 'text'">{{ session.t("text") }}</button>
       <button class="ghost" @click="undo">{{ session.t("undo") }}</button>
+      <button class="ghost" @click="reviewOpen = !reviewOpen">{{ session.t("reviewPanel") }}</button>
       <button @click="markReviewed">{{ session.t("acceptReview") }}</button>
       <button class="ghost" @click="save">{{ session.t("save") }}</button>
-    </div>
-    <div class="row">
       <button class="ghost" @click="doExport('pdf')">{{ session.t("exportPdf") }}</button>
       <button class="ghost" @click="doExport('xml')">{{ session.t("exportXml") }}</button>
       <button class="ghost" @click="doExport('midi')">{{ session.t("exportMidi") }}</button>
-    </div>
-    <p v-if="conflict" class="warn">{{ session.t("conflict") }}</p>
-    <div class="split">
-      <div>
-        <h2>{{ session.t("original") }}</h2>
-        <div v-for="(page, index) in visiblePages" :key="index" class="page-wrap">
-          <img :src="page" alt="" style="width: 100%;" />
-        </div>
+    </header>
+    <p v-if="score.status !== 'reviewed'" class="warn reader-banner">{{ session.t("importWarn") }}</p>
+    <p v-if="conflict" class="warn reader-banner">{{ session.t("conflict") }}</p>
+    <div class="reader-stage" :style="{ '--reader-zoom': String(zoom) }">
+      <div
+        v-for="item in visiblePages"
+        :key="item.index"
+        class="reader-page"
+      >
+        <img :src="item.src" alt="" @load="onPageLoad(item.index)" />
+        <div
+          class="reading-indicator"
+          role="meter"
+          :aria-label="session.t('readingIndicator')"
+          :aria-valuenow="Math.round(indicatorProgress * 100)"
+          :style="{ top: indicatorTop(item.index) }"
+        ></div>
+        <canvas
+          class="annot"
+          :ref="(el) => setCanvas(el, item.index)"
+          @pointerdown="startStroke($event, item.index)"
+          @pointermove="moveStroke($event, item.index)"
+          @pointerup="endStroke"
+        ></canvas>
       </div>
-      <div>
+      <aside v-if="reviewOpen" class="review-drawer stack">
         <h2>{{ session.t("recognized") }}</h2>
         <div
-          v-for="(svg, index) in visibleSvgs"
+          v-for="(svg, index) in svgs"
           :key="index"
           class="score-svg"
-          :style="{ transform: `scale(${zoom})`, transformOrigin: 'top left' }"
         >
           <div v-html="svg" @click="onScoreClick"></div>
-          <canvas
-            class="annot"
-            :ref="(el) => setCanvas(el, index)"
-            @pointerdown="startStroke($event, index)"
-            @pointermove="moveStroke($event, index)"
-            @pointerup="endStroke"
-          ></canvas>
         </div>
-      </div>
+        <section class="stack">
+          <h2>{{ session.t("correct") }}</h2>
+          <div v-for="note in notes" :key="note.id" class="row">
+            <span>{{ note.id }}</span>
+            <input :value="note.pitch" @change="correct(note.index, { pitch: ($event.target as HTMLInputElement).value, rest: false })" :placeholder="session.t('pitch')" />
+            <input :value="note.duration" @change="correct(note.index, { duration: ($event.target as HTMLInputElement).value })" :placeholder="session.t('duration')" />
+            <label><input type="checkbox" :checked="note.rest" @change="correct(note.index, { rest: ($event.target as HTMLInputElement).checked })" /> {{ session.t("rest") }}</label>
+            <input :value="note.voice" @change="correct(note.index, { voice: ($event.target as HTMLInputElement).value })" :placeholder="session.t('voice')" />
+          </div>
+        </section>
+      </aside>
     </div>
-    <section class="card stack">
-      <h2>{{ session.t("correct") }}</h2>
-      <div v-for="note in notes" :key="note.id" class="row">
-        <span>{{ note.id }}</span>
-        <input :value="note.pitch" @change="correct(note.index, { pitch: ($event.target as HTMLInputElement).value, rest: false })" :placeholder="session.t('pitch')" />
-        <input :value="note.duration" @change="correct(note.index, { duration: ($event.target as HTMLInputElement).value })" :placeholder="session.t('duration')" />
-        <label><input type="checkbox" :checked="note.rest" @change="correct(note.index, { rest: ($event.target as HTMLInputElement).checked })" /> {{ session.t("rest") }}</label>
-        <input :value="note.voice" @change="correct(note.index, { voice: ($event.target as HTMLInputElement).value })" :placeholder="session.t('voice')" />
-      </div>
-    </section>
   </section>
 </template>
 
@@ -91,12 +96,21 @@ const paged = ref(false);
 const pageIndex = ref(0);
 const tool = ref<AnnotationStroke["tool"]>("pen");
 const conflict = ref(false);
+const reviewOpen = ref(false);
+const indicatorProgress = ref(0.12);
 let handle: PlaybackHandle | null = null;
 let current: AnnotationStroke | null = null;
 const canvases: HTMLCanvasElement[] = [];
 
-const visiblePages = computed(() => (paged.value ? score.value?.pages.slice(pageIndex.value, pageIndex.value + 1) || [] : score.value?.pages || []));
-const visibleSvgs = computed(() => (paged.value ? svgs.value.slice(pageIndex.value, pageIndex.value + 1) : svgs.value));
+const pageCount = computed(() => score.value?.pages.length || 0);
+const visiblePages = computed(() => {
+  const pages = score.value?.pages || [];
+  if (paged.value) {
+    const src = pages[pageIndex.value];
+    return src ? [{ index: pageIndex.value, src }] : [];
+  }
+  return pages.map((src, index) => ({ index, src }));
+});
 
 onMounted(async () => {
   const id = String(route.params.id);
@@ -108,6 +122,25 @@ async function refresh() {
   if (!score.value) return;
   svgs.value = await renderPages(score.value.musicXml);
   notes.value = parseNotes(score.value.musicXml);
+}
+
+function togglePaged() {
+  paged.value = !paged.value;
+}
+
+function indicatorTop(index: number) {
+  if (paged.value) return `${indicatorProgress.value * 100}%`;
+  const pages = Math.max(pageCount.value, 1);
+  const local = Math.min(1, Math.max(0, indicatorProgress.value * pages - index));
+  return `${local * 100}%`;
+}
+
+function onPageLoad(index: number) {
+  const canvas = canvases[index];
+  if (!canvas?.parentElement) return;
+  canvas.width = canvas.parentElement.clientWidth || 800;
+  canvas.height = canvas.parentElement.clientHeight || 1000;
+  redraw(index);
 }
 
 function setCanvas(el: unknown, index: number) {
@@ -207,10 +240,12 @@ async function togglePlay() {
   }
   const midi = await renderMidi(score.value.musicXml);
   const map = await timemap(score.value.musicXml);
+  const duration = Math.max(...map.map((event) => event.tstamp), 1);
   handle = await playMidi(midi, {
     tempoScale: tempo.value,
     metronome: metronome.value,
     onTick: (ms) => {
+      indicatorProgress.value = Math.min(1, Math.max(0, ms / duration));
       const currentEvent = [...map].reverse().find((event) => event.tstamp <= ms);
       document.querySelectorAll(".highlight").forEach((node) => node.classList.remove("highlight"));
       currentEvent?.on?.forEach((id) => document.getElementById(id)?.classList.add("highlight"));
@@ -222,6 +257,7 @@ async function togglePlay() {
 function stopPlay() {
   handle?.stop();
   playing.value = false;
+  indicatorProgress.value = 0.12;
 }
 
 function onScoreClick(event: MouseEvent) {
@@ -244,6 +280,7 @@ async function doExport(kind: "pdf" | "xml" | "midi") {
 </script>
 
 <style scoped>
-.page-wrap, .score-svg { position: relative; margin-bottom: 1rem; }
+.reader-banner { margin: 0; padding: 0.35rem 0.8rem; background: #1b1a17; }
 .annot { position: absolute; inset: 0; width: 100%; height: 100%; }
+.reader-toolbar button:disabled { opacity: 0.45; cursor: default; }
 </style>

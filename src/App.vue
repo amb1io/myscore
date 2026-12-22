@@ -1,6 +1,6 @@
 <template>
-  <div class="shell">
-    <header class="top">
+  <div class="shell" :class="{ reader: isScore }">
+    <header v-if="!isScore" class="top">
       <router-link to="/library" class="brand">{{ session.t("app") }}</router-link>
       <nav>
         <router-link to="/library">{{ session.t("library") }}</router-link>
@@ -22,20 +22,22 @@
         <router-link v-else to="/auth">{{ session.t("signIn") }}</router-link>
       </div>
     </header>
-    <main>
+    <main :class="{ 'reader-main': isScore }">
       <router-view />
     </main>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useSession } from "./stores/session";
 import type { Locale } from "./i18n/messages";
 
 const session = useSession();
 const router = useRouter();
+const route = useRoute();
+const isScore = computed(() => route.path.startsWith("/scores/"));
 
 onMounted(async () => {
   if (!session.ready) await session.boot();

@@ -20,7 +20,6 @@ import { inspectImportFile } from "../lib/files";
 import { blobToDataUrl, imageFileToPng, rasterizePdf } from "../lib/pdf";
 import { emptyMusicXml } from "../lib/musicxml";
 import { putLocalScore } from "../lib/db";
-import { pushScore } from "../lib/sync";
 import { useSession } from "../stores/session";
 
 const session = useSession();
@@ -62,9 +61,6 @@ async function onFile(event: Event) {
       dirty: true,
     };
     await putLocalScore(score);
-    void pushScore(score)
-      .then(() => fetch(`/api/scores/${id}/source`, { method: "PUT", credentials: "include", body: file }))
-      .catch(() => undefined);
     await router.replace(`/scores/${id}`);
   } catch (error) {
     rejected.value = true;

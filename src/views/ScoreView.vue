@@ -126,7 +126,14 @@ onMounted(async () => {
   score.value = (await getLocalScore(id)) || null;
   if (!score.value) return;
   await refresh();
-  if (!score.value.recognitionEngine) await recognizeImported();
+  if (!score.value.recognitionEngine) {
+    try {
+      score.value = await pushScore(score.value);
+    } catch {
+      conflict.value = true;
+    }
+    await recognizeImported();
+  }
 });
 
 async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
@@ -167,6 +174,11 @@ async function recognizeImported() {
     await putLocalScore(score.value);
     try {
       score.value = await pushScore(score.value);
+      const source = score.value.pages[0];
+      if (source) {
+        const blob = await dataUrlToBlob(source);
+        await fetch(`/api/scores/${score.value.id}/source`, { method: "PUT", credentials: "include", body: blob });
+      }
     } catch {
       conflict.value = true;
     }

@@ -13,9 +13,16 @@
       <button class="ghost" @click="togglePaged">{{ paged ? session.t("continuous") : session.t("paged") }}</button>
       <button v-if="paged" class="ghost" :disabled="pageIndex <= 0" @click="pageIndex -= 1">{{ session.t("prevPage") }}</button>
       <button v-if="paged" class="ghost" :disabled="pageIndex >= pageCount - 1" @click="pageIndex += 1">{{ session.t("nextPage") }}</button>
-      <button class="ghost" @click="tool = 'pen'">{{ session.t("pen") }}</button>
-      <button class="ghost" @click="tool = 'highlighter'">{{ session.t("highlighter") }}</button>
-      <button class="ghost" @click="tool = 'text'">{{ session.t("text") }}</button>
+      <button class="ghost" :class="{ active: editing }" @click="toggleEdit">{{ session.t("editScore") }}</button>
+      <button class="ghost" :disabled="!canEditPitch" @click="shiftPitch(1)">{{ session.t("pitchUp") }}</button>
+      <button class="ghost" :disabled="!canEditPitch" @click="shiftPitch(-1)">{{ session.t("pitchDown") }}</button>
+      <button class="ghost" :disabled="!selectedId" @click="addRest">{{ session.t("addRest") }}</button>
+      <button class="ghost" :disabled="!selectedId" @click="addRepeat('forward')">{{ session.t("repeatStart") }}</button>
+      <button class="ghost" :disabled="!selectedId" @click="addRepeat('backward')">{{ session.t("repeatEnd") }}</button>
+      <span v-if="editing" class="muted">{{ selectedLabel }}</span>
+      <button class="ghost" @click="chooseTool('pen')">{{ session.t("pen") }}</button>
+      <button class="ghost" @click="chooseTool('highlighter')">{{ session.t("highlighter") }}</button>
+      <button class="ghost" @click="chooseTool('text')">{{ session.t("text") }}</button>
       <button class="ghost" @click="undo">{{ session.t("undo") }}</button>
       <button class="ghost" @click="reviewOpen = !reviewOpen">{{ session.t("reviewPanel") }}</button>
       <button @click="markReviewed">{{ session.t("acceptReview") }}</button>
@@ -38,6 +45,7 @@
       ></div>
       <canvas
         class="annot"
+        :class="{ editing }"
         ref="annotEl"
         @pointerdown="startStroke"
         @pointermove="moveStroke"
@@ -75,7 +83,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { getLocalScore, putLocalScore, type AnnotationStroke, type LocalScore } from "../lib/db";
-import { applyNoteCorrection, emptyMusicXml, parseNotes, titleFromXml } from "../lib/musicxml";
+import {
+  addRepeatAtNote,
+  applyNoteCorrection,
+  emptyMusicXml,
+  ensureScoreIds,
+  insertRestAfter,
+  parseNotes,
+  shiftNotePitch,
+  titleFromXml,
+} from "../lib/musicxml";
 import { renderMidi, renderPages, timemap } from "../lib/verovio";
 import { playMidi, type PlaybackHandle } from "../lib/playback";
 import { downloadBlob, exportMxl, exportPdf } from "../lib/export";
@@ -103,10 +120,21 @@ const conflict = ref(false);
 const reviewOpen = ref(false);
 const indicatorProgress = ref(0.12);
 const progress = ref("");
+const editing = ref(true);
+const selectedId = ref("");
 let handle: PlaybackHandle | null = null;
 let current: AnnotationStroke | null = null;
 let renderer: VerovioRenderer | null = null;
+let sheetBound = false;
+const history: Array<{ musicXml: string; annotations: AnnotationStroke[] }> = [];
 const pageCount = computed(() => Math.max(svgs.value.length, 1));
+const selectedNote = computed(() => notes.value.find((note) => note.id === selectedId.value) || null);
+const canEditPitch = computed(() => Boolean(selectedNote.value && !selectedNote.value.rest));
+const selectedLabel = computed(() => {
+  if (!selectedNote.value) return session.t("clickNote");
+  const value = selectedNote.value.rest ? session.t("rest") : selectedNote.value.pitch;
+  return `${session.t("selectedNote")}: ${value}`;
+});
 
 onMounted(async () => {
   const id = String(route.params.id);
@@ -190,6 +218,7 @@ async function recognizeImported() {
 
 async function refresh() {
   if (!score.value) return;
+  score.value.musicXml = ensureScoreIds(score.value.musicXml);
   notes.value = parseNotes(score.value.musicXml);
   await nextTick();
   if (!sheetEl.value || !stageEl.value) return;
@@ -206,7 +235,71 @@ async function refresh() {
   svgs.value = renderer.pages().length ? renderer.pages() : await renderPages(score.value.musicXml);
   renderer.showPage(paged.value ? pageIndex.value + 1 : null);
   if (pageIndex.value >= pageCount.value) pageIndex.value = 0;
+  bindSheetClicks();
+  paintSelection();
   layoutOverlay();
+}
+
+function bindSheetClicks() {
+  if (sheetBound || !sheetEl.value) return;
+  sheetEl.value.addEventListener("click", onSheetEditClick, true);
+  sheetBound = true;
+}
+
+function writtenId(id: string) {
+  return id.replace(/-rend\d+$/g, "");
+}
+
+function paintSelection() {
+  sheetEl.value?.querySelectorAll(".selected-note").forEach((node) => node.classList.remove("selected-note"));
+  if (!selectedId.value) return;
+  const selected = sheetEl.value?.querySelector(`#${CSS.escape(selectedId.value)}`);
+  selected?.classList.add("selected-note");
+}
+
+function onSheetEditClick(event: MouseEvent) {
+  if (!editing.value) return;
+  const target = event.target as Element | null;
+  const item = target?.closest("g.note, g.rest");
+  if (!item?.id) return;
+  event.preventDefault();
+  event.stopPropagation();
+  selectedId.value = writtenId(item.id);
+  paintSelection();
+}
+
+function toggleEdit() {
+  editing.value = !editing.value;
+}
+
+function chooseTool(next: AnnotationStroke["tool"]) {
+  tool.value = next;
+  editing.value = false;
+}
+
+function snapshot() {
+  if (!score.value) return;
+  history.push({
+    musicXml: score.value.musicXml,
+    annotations: JSON.parse(JSON.stringify(score.value.annotations)) as AnnotationStroke[],
+  });
+}
+
+async function persistEdit() {
+  if (!score.value) return;
+  score.value.status = "draft";
+  score.value.updatedAt = new Date().toISOString();
+  score.value.dirty = true;
+  stopPlay();
+  await putLocalScore(score.value);
+  await refresh();
+}
+
+async function applyEdit(nextXml: string) {
+  if (!score.value || nextXml === score.value.musicXml) return;
+  snapshot();
+  score.value.musicXml = nextXml;
+  await persistEdit();
 }
 
 function togglePaged() {
@@ -295,22 +388,43 @@ function endStroke() {
   const page = current.page;
   const offsetY = ((sheetEl.value?.querySelectorAll("svg")[page] as SVGElement | undefined)?.offsetTop) || 0;
   current.points = current.points.map((point) => ({ x: point.x, y: point.y - offsetY }));
+  snapshot();
   score.value.annotations.push(current);
   redraw();
   current = null;
 }
 
-function undo() {
+async function undo() {
   if (!score.value) return;
+  const previous = history.pop();
+  if (previous) {
+    score.value.musicXml = previous.musicXml;
+    score.value.annotations = previous.annotations;
+    await persistEdit();
+    return;
+  }
   score.value.annotations.pop();
   redraw();
 }
 
 async function correct(index: number, patch: { pitch?: string; duration?: string; rest?: boolean; voice?: string }) {
   if (!score.value) return;
-  score.value.musicXml = applyNoteCorrection(score.value.musicXml, index, patch);
-  score.value.status = "draft";
-  await refresh();
+  await applyEdit(applyNoteCorrection(score.value.musicXml, index, patch));
+}
+
+async function shiftPitch(direction: 1 | -1) {
+  if (!score.value || !selectedId.value) return;
+  await applyEdit(shiftNotePitch(score.value.musicXml, selectedId.value, direction));
+}
+
+async function addRest() {
+  if (!score.value || !selectedId.value) return;
+  await applyEdit(insertRestAfter(score.value.musicXml, selectedId.value));
+}
+
+async function addRepeat(direction: "forward" | "backward") {
+  if (!score.value || !selectedId.value) return;
+  await applyEdit(addRepeatAtNote(score.value.musicXml, selectedId.value, direction));
 }
 
 async function markReviewed() {
@@ -381,5 +495,7 @@ async function doExport(kind: "pdf" | "xml" | "midi") {
 <style scoped>
 .reader-banner { margin: 0; padding: 0.35rem 0.8rem; background: #1b1a17; }
 .annot { position: absolute; top: 0; left: 0; z-index: 3; }
+.annot.editing { pointer-events: none; }
 .reader-toolbar button:disabled { opacity: 0.45; cursor: default; }
+.reader-toolbar button.active { outline: 2px solid #e8c872; }
 </style>

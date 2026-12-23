@@ -55,6 +55,15 @@ input, select, textarea {
 .score-svg { background: white; overflow: auto; border: 1px solid #ddd; }
 .score-svg svg { max-width: 100%; height: auto; }
 .highlight { outline: 3px solid #e8c872; }
+.reader-sheet g.note.selected-note,
+.reader-sheet g.rest.selected-note {
+  filter: drop-shadow(0 0 3px #1a6fb5);
+}
+.reader-sheet g.note.selected-note *,
+.reader-sheet g.rest.selected-note * {
+  fill: #1a6fb5;
+  stroke: #1a6fb5;
+}
 .reader-view {
   display: flex;
   flex-direction: column;

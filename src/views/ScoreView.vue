@@ -257,10 +257,21 @@ function paintSelection() {
   selected?.classList.add("selected-note");
 }
 
+function noteFromClick(event: MouseEvent): Element | null {
+  const target = event.target as Element | null;
+  const direct = target?.closest("g.note, g.rest");
+  if (direct?.id) return direct;
+  return (
+    document
+      .elementsFromPoint(event.clientX, event.clientY)
+      .map((node) => node.closest("g.note, g.rest"))
+      .find((node) => node?.id) || null
+  );
+}
+
 function onSheetEditClick(event: MouseEvent) {
   if (!editing.value) return;
-  const target = event.target as Element | null;
-  const item = target?.closest("g.note, g.rest");
+  const item = noteFromClick(event);
   if (!item?.id) return;
   event.preventDefault();
   event.stopPropagation();

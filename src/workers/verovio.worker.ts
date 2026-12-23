@@ -39,21 +39,48 @@ async function getToolkit(): Promise<VerovioToolkit> {
   return toolkitPromise;
 }
 
+function playbackOptions(extra: Record<string, unknown> = {}) {
+  return {
+    expandNever: false,
+    xmlIdChecksum: true,
+    ...extra,
+  };
+}
+
+function notatedId(toolkit: VerovioToolkit, id: string | undefined): string {
+  if (!id) return "";
+  return toolkit.getNotatedIdForElement(id) || id.replace(/-rend\d+$/g, "");
+}
+
+function notatedElements(
+  toolkit: VerovioToolkit,
+  elements: { notes?: string[]; rests?: string[]; chords?: string[]; page?: number; measure?: string },
+) {
+  return {
+    ...elements,
+    notes: (elements.notes || []).map((id) => notatedId(toolkit, id)),
+    rests: (elements.rests || []).map((id) => notatedId(toolkit, id)),
+    chords: (elements.chords || []).map((id) => notatedId(toolkit, id)),
+    measure: notatedId(toolkit, elements.measure),
+  };
+}
+
 self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const message = event.data;
   try {
     const toolkit = await getToolkit();
     if (message.type === "render") {
-      toolkit.setOptions({
-        breaks: "encoded",
-        adjustPageHeight: true,
-        scale: message.scale,
-        footer: "none",
-        header: "none",
-        pageWidth: message.pageWidth,
-        pageHeight: message.pageHeight,
-        expandNever: false,
-      });
+      toolkit.setOptions(
+        playbackOptions({
+          breaks: "encoded",
+          adjustPageHeight: true,
+          scale: message.scale,
+          footer: "none",
+          header: "none",
+          pageWidth: message.pageWidth,
+          pageHeight: message.pageHeight,
+        }),
+      );
       if (!toolkit.loadData(message.musicXml)) throw new Error("Verovio could not load this MusicXML.");
       toolkit.redoLayout({ resetCache: false });
       const pages: string[] = [];
@@ -69,18 +96,27 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       return;
     }
     if (message.type === "elementsAtTime") {
+      const elements = toolkit.getElementsAtTime(message.timestamp) as {
+        notes?: string[];
+        rests?: string[];
+        chords?: string[];
+        page?: number;
+        measure?: string;
+      };
       self.postMessage({
         id: message.id,
         type: "elements-result",
-        elements: toolkit.getElementsAtTime(message.timestamp),
+        elements: notatedElements(toolkit, elements),
       });
       return;
     }
     if (message.type === "midi") {
+      toolkit.setOptions(playbackOptions());
       if (!toolkit.loadData(message.musicXml)) throw new Error("Verovio could not load this MusicXML.");
       self.postMessage({ id: message.id, type: "midi-result", midi: toolkit.renderToMIDI() });
       return;
     }
+    toolkit.setOptions(playbackOptions());
     if (!toolkit.loadData(message.musicXml)) throw new Error("Verovio could not load this MusicXML.");
     self.postMessage({
       id: message.id,

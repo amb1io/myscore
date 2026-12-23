@@ -52,6 +52,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         header: "none",
         pageWidth: message.pageWidth,
         pageHeight: message.pageHeight,
+        expandNever: false,
       });
       if (!toolkit.loadData(message.musicXml)) throw new Error("Verovio could not load this MusicXML.");
       toolkit.redoLayout({ resetCache: false });

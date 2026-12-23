@@ -42,6 +42,10 @@ export interface ScorePlayer {
   moveTo(index: number, start: number, offset: number): void;
 }
 
+function writtenId(id: string | undefined): string {
+  return (id || "").replace(/-rend\d+$/g, "");
+}
+
 export class VerovioRenderer {
   private _ready: boolean;
   private _musicXml: string;
@@ -197,9 +201,12 @@ export class VerovioRenderer {
 
     const timestamp = this._timemap[index].timestamp + offset;
     const elements = (await elementsAtTime(timestamp)).elements as ElementsAtTimeFixed;
-    const notes = [...(elements.notes || []), ...(elements.rests || [])];
+    const notes = [...(elements.notes || []), ...(elements.rests || [])].map(writtenId);
+    const measureId = writtenId(elements.measure);
+    const measureIndex = this._measures.elements.findIndex((measure) => measure.id === measureId);
+    if (measureIndex >= 0) this._measure.index = measureIndex;
     if (!notes.length) {
-      const mRest = this._measures.elements[index]?.querySelector("g.mRest");
+      const mRest = this._measureElement()?.querySelector("g.mRest");
       if (mRest?.id) notes.push(mRest.id);
     }
 
@@ -233,11 +240,12 @@ export class VerovioRenderer {
       });
     }
 
-    if (this._isHorizontalLayout() && duration && this._measures.rects[index]) {
+    const measureRect = this._measureRect();
+    if (this._isHorizontalLayout() && duration && measureRect) {
       const scrollOffset = Math.round(
-        this._measures.rects[index].left -
+        measureRect.left -
           this._cursorOptions.scrollOffset +
-          Math.min(1.0, offset / duration) * this._measures.rects[index].width,
+          Math.min(1.0, offset / duration) * measureRect.width,
       );
       if (scrollOffset !== this._scroll.offset) {
         this._container?.scrollTo({ behavior: "auto", left: scrollOffset });
@@ -265,22 +273,31 @@ export class VerovioRenderer {
     return this._vrvOptions.breaks === "none";
   }
 
+  private _measureElement(): SVGGElement | undefined {
+    return this._measures.elements[this._measure.index];
+  }
+
+  private _measureRect(): DOMRect | undefined {
+    return this._measures.rects[this._measure.index];
+  }
+
   private _moveCursor() {
     if (!this._notes.length || !this._container) return;
 
     let x = 0;
-    if (this._measure.duration && this._measures.rects[this._measure.index]) {
+    const measureRect = this._measureRect();
+    if (this._measure.duration && measureRect) {
       x = Math.round(
         window.scrollX +
-          this._measures.rects[this._measure.index].left -
+          measureRect.left -
           this._container.scrollLeft +
-          Math.min(1.0, this._measure.offset / this._measure.duration) * this._measures.rects[this._measure.index].width,
+          Math.min(1.0, this._measure.offset / this._measure.duration) * measureRect.width,
       );
     } else {
       const note = document.getElementById(this._notes[0]);
       x = note?.getBoundingClientRect().left || 0;
     }
-    const system = this._measures.elements[this._measure.index]?.closest("g.system");
+    const system = this._measureElement()?.closest("g.system");
     const systemRect = system?.getBoundingClientRect();
     if (!systemRect) return;
     const host = this._cursorHost || this._container;
@@ -334,7 +351,7 @@ export class VerovioRenderer {
       if (localIndex < 0) return;
       const localStart = this._timemap[localIndex].timestamp;
       const localOffset = event.tstamp - localStart + 1;
-      [...(event.on || []), ...(event.restsOn || [])].forEach((noteid) => {
+      [...(event.on || []), ...(event.restsOn || [])].map(writtenId).forEach((noteid) => {
         if (!firstNoteid) firstNoteid = noteid;
         document.getElementById(noteid)?.addEventListener("click", () => {
           this._player?.moveTo(localIndex, localStart, localOffset);

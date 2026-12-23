@@ -1,0 +1,10 @@
+musicxml-player
+https://github.com/infojunkie/musicxml-player
+Version 0.18.3, commit ebb506b1bae0155ad50f6bb8449d416743ed6196
+Copyright Karim Ratib
+License: GPL-3.0-only
+
+MyScore adapts src/VerovioRenderer.ts and src/player.css for the Vue score
+detail screen. The adapted renderer keeps Verovio engraving, note highlighting,
+and the playback cursor. Playback audio stays on MyScore's existing Web Audio
+oscillator path.

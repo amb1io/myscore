@@ -85,13 +85,13 @@ input, select, textarea {
   overflow: auto;
   background: #2a2824;
 }
-.reader-page {
+.reader-sheet {
   position: relative;
   width: calc(100% * var(--reader-zoom, 1));
   margin: 0 auto;
   background: #fff;
 }
-.reader-page img { display: block; width: 100%; height: auto; }
+.reader-sheet svg { display: block; width: 100%; height: auto; background: #fff; }
 .page-wrap { margin-bottom: 0.8rem; }
 .reading-indicator {
   position: absolute;
@@ -101,7 +101,7 @@ input, select, textarea {
   background: #e8c872;
   box-shadow: 0 0 0 2px rgba(27, 26, 23, 0.35), 0 0 16px rgba(232, 200, 114, 0.9);
   pointer-events: none;
-  z-index: 3;
+  z-index: 4;
 }
 .review-drawer {
   position: absolute;

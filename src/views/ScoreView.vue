@@ -131,7 +131,7 @@ onBeforeUnmount(() => {
 
 watch([zoom, paged, pageIndex], async () => {
   await nextTick();
-  renderer?.resize();
+  await renderer?.resize();
   renderer?.showPage(paged.value ? pageIndex.value + 1 : null);
   layoutOverlay();
 });

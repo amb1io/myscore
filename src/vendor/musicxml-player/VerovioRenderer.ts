@@ -7,8 +7,7 @@
  * Combined with MyScore under AGPL-3.0. The musicxml-player portion remains
  * available under GPL-3.0-only. See LICENSE and NOTICE in this directory.
  */
-import createVerovioModule from "verovio/wasm";
-import { VerovioToolkit } from "verovio/esm";
+import { elementsAtTime, renderScore } from "../../lib/verovio-worker";
 
 export interface TimemapEntryFixed {
   tstamp: number;
@@ -33,10 +32,6 @@ interface ElementsAtTimeFixed {
   measure: string;
 }
 
-interface VerovioToolkitFixed extends VerovioToolkit {
-  destroy?: () => void;
-}
-
 interface MeasureTimemapEntry {
   measure: number;
   timestamp: number;
@@ -48,7 +43,9 @@ export interface ScorePlayer {
 }
 
 export class VerovioRenderer {
-  private _vrv: VerovioToolkitFixed | null;
+  private _ready: boolean;
+  private _musicXml: string;
+  private _version: string;
   private _player: ScorePlayer | null;
   private _notes: Array<string>;
   private _container: HTMLElement | null;
@@ -86,7 +83,9 @@ export class VerovioRenderer {
   private _pages: string[];
 
   constructor(vrvOptions?: Partial<VerovioRenderer["_vrvOptions"]>, cursorOptions?: CursorOptions) {
-    this._vrv = null;
+    this._ready = false;
+    this._musicXml = "";
+    this._version = "";
     this._player = null;
     this._notes = [];
     this._container = null;
@@ -132,8 +131,7 @@ export class VerovioRenderer {
 
   destroy() {
     this._cursor?.remove();
-    this._vrv?.destroy?.();
-    this._vrv = null;
+    this._ready = false;
     this._container = null;
   }
 
@@ -142,19 +140,15 @@ export class VerovioRenderer {
     this._container = container;
     this._cursorHost = cursorHost || container.parentElement;
 
-    const VerovioModule = await createVerovioModule();
-    this._vrv?.destroy?.();
-    this._vrv = new VerovioToolkit(VerovioModule) as VerovioToolkitFixed;
-    if (!this._vrv.loadData(musicXml)) throw new Error("Verovio could not load this MusicXML.");
-
+    this._musicXml = musicXml;
     this._cursor.remove();
     this._cursorHost?.appendChild(this._cursor);
     this._container.addEventListener("scroll", () => {
       this._moveCursor();
     });
 
-    this._drawSheet();
-    this.moveTo(0, 0, 0);
+    await this._drawSheet();
+    await this.moveTo(0, 0, 0);
   }
 
   follow(timestamp: number) {
@@ -167,7 +161,7 @@ export class VerovioRenderer {
     const entry = this._timemap[index];
     const next = this._timemap[index + 1];
     const duration = next ? Math.max(1, next.timestamp - entry.timestamp) : undefined;
-    this.moveTo(index, entry.timestamp, Math.max(0, timestamp - entry.timestamp), duration);
+    void this.moveTo(index, entry.timestamp, Math.max(0, timestamp - entry.timestamp), duration);
   }
 
   pages(): string[] {
@@ -175,7 +169,7 @@ export class VerovioRenderer {
   }
 
   pageCount(): number {
-    return this._vrv?.getPageCount() || this._pages.length;
+    return this._pages.length;
   }
 
   currentPage(): number {
@@ -192,8 +186,8 @@ export class VerovioRenderer {
     this._moveCursor();
   }
 
-  moveTo(index: number, start: number, offset: number, duration?: number) {
-    if (!this._vrv || !this._timemap[index]) return;
+  async moveTo(index: number, start: number, offset: number, duration?: number) {
+    if (!this._ready || !this._timemap[index]) return;
     this._measure = {
       index,
       start,
@@ -202,7 +196,7 @@ export class VerovioRenderer {
     };
 
     const timestamp = this._timemap[index].timestamp + offset;
-    const elements = this._vrv.getElementsAtTime(timestamp) as ElementsAtTimeFixed;
+    const elements = (await elementsAtTime(timestamp)).elements as ElementsAtTimeFixed;
     const notes = [...(elements.notes || []), ...(elements.rests || [])];
     if (!notes.length) {
       const mRest = this._measures.elements[index]?.querySelector("g.mRest");
@@ -254,17 +248,17 @@ export class VerovioRenderer {
     this._moveCursor();
   }
 
-  resize(): void {
-    if (this._container && this._vrv) {
-      this._drawSheet();
+  async resize(): Promise<void> {
+    if (this._container && this._ready) {
+      await this._drawSheet();
       this._notes = [];
-      this.moveTo(this._measure.index, this._measure.start, this._measure.offset, this._measure.duration);
+      await this.moveTo(this._measure.index, this._measure.start, this._measure.offset, this._measure.duration);
     }
   }
 
   get version(): string {
-    if (!this._vrv) throw new Error("Verovio renderer is not initialized.");
-    return `verovio v${this._vrv.getVersion()}`;
+    if (!this._ready) throw new Error("Verovio renderer is not initialized.");
+    return `verovio v${this._version}`;
   }
 
   private _isHorizontalLayout(): boolean {
@@ -300,20 +294,19 @@ export class VerovioRenderer {
     this._cursor.style.height = `${this._position.height}px`;
   }
 
-  private _drawSheet() {
-    if (!this._container || !this._vrv) throw new Error("Verovio renderer is not initialized.");
+  private async _drawSheet() {
+    if (!this._container) throw new Error("Verovio renderer is not initialized.");
 
     const host = this._cursorHost || this._container.parentElement || this._container;
-    this._vrv.setOptions({
-      ...this._vrvOptions,
-      pageHeight: (host.clientHeight * 100) / (this._vrvOptions.scale ?? 100),
-      pageWidth: (this._container.clientWidth * 100) / (this._vrvOptions.scale ?? 100),
-    });
-    this._vrv.redoLayout({ resetCache: false });
-    const pages: string[] = [];
-    for (let page = 1; page <= this._vrv.getPageCount(); page += 1) {
-      pages.push(this._vrv.renderToSVG(page));
-    }
+    const rendered = await renderScore(
+      this._musicXml,
+      (this._container.clientWidth * 100) / (this._vrvOptions.scale ?? 100),
+      (host.clientHeight * 100) / (this._vrvOptions.scale ?? 100),
+      this._vrvOptions.scale,
+    );
+    this._ready = true;
+    this._version = rendered.version;
+    const pages = rendered.pages;
     this._pages = pages;
     this._container.innerHTML = pages.join("");
     this._container.querySelectorAll("svg").forEach((svg, index) => {
@@ -327,7 +320,7 @@ export class VerovioRenderer {
 
     let firstNoteid: string | null = null;
     this._timemap = [];
-    this._vrv.renderToTimemap({ includeMeasures: true, includeRests: true }).forEach((raw) => {
+    rendered.timemap.forEach((raw) => {
       const event = raw as TimemapEntryFixed;
       if ("measureOn" in event) {
         this._timemap.push({

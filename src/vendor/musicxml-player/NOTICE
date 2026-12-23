@@ -6,5 +6,5 @@ License: GPL-3.0-only
 
 MyScore adapts src/VerovioRenderer.ts and src/player.css for the Vue score
 detail screen. The adapted renderer keeps Verovio engraving, note highlighting,
-and the playback cursor. Playback audio stays on MyScore's existing Web Audio
-oscillator path.
+and the playback cursor. Verovio WASM now runs in a web worker. Playback audio
+stays on MyScore's existing Web Audio oscillator path.
